@@ -26,8 +26,14 @@ jobs:
           EOF
       - name: Create signing key
         run: |
-          grep -n -i "password\|alias\|storeFile" android/app/build.gradle* || true
-          keytool -genkey -v -noprompt -keystore android/app/dummy.keystore -alias dummyAlias -keyalg RSA -keysize 2048 -validity 10000 -storepass dummyPassword -keypass dummyPassword -dname "CN=me"
+          F=$(ls android/app/build.gradle* | head -1)
+          grep -n -i "password\|alias\|storeFile" $F || true
+          SP=$(grep -oE 'storePassword *= *"[^"]*"' $F | head -1 | sed -E 's/.*"([^"]*)"/\1/')
+          KP=$(grep -oE 'keyPassword *= *"[^"]*"' $F | head -1 | sed -E 's/.*"([^"]*)"/\1/')
+          KA=$(grep -oE 'keyAlias *= *"[^"]*"' $F | head -1 | sed -E 's/.*"([^"]*)"/\1/')
+          SP=${SP:-dummyPassword}; KP=${KP:-dummyPassword}; KA=${KA:-dummyAlias}
+          echo "alias=$KA storepass=$SP keypass=$KP"
+          keytool -genkey -noprompt -storetype JKS -keystore android/app/dummy.keystore -alias "$KA" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$SP" -keypass "$KP" -dname "CN=me"
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
