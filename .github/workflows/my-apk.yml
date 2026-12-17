@@ -25,7 +25,9 @@ jobs:
           }
           EOF
       - name: Create signing key
-        run: keytool -genkey -v -keystore android/app/dummy.keystore -alias key -keyalg RSA -keysize 2048 -validity 10000 -storepass password -keypass password -dname "CN=me"
+        run: |
+          grep -n -i "password\|alias\|storeFile" android/app/build.gradle* || true
+          keytool -genkey -v -noprompt -keystore android/app/dummy.keystore -alias dummyAlias -keyalg RSA -keysize 2048 -validity 10000 -storepass dummyPassword -keypass dummyPassword -dname "CN=me"
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
