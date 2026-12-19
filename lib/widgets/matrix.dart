@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:collection/collection.dart';
+import 'package:fluffychat/utils/p2p/bubbl_background_service.dart';
 import 'package:fluffychat/utils/p2p/p2p_transfer_service.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/utils/client_manager.dart';
@@ -222,6 +223,7 @@ class MatrixState extends State<Matrix> {
       return;
     }
     P2PTransferService.attach(c);
+    if (c.isLogged()) BubblBackgroundService.start();
     onRoomKeyRequestSub[name] ??= c.onRoomKeyRequest.stream.listen((
       RoomKeyRequest request,
     ) async {
@@ -413,12 +415,15 @@ class MatrixState extends State<Matrix> {
       backgroundPush?.openRoomFromNotification(newActivity: true);
     }
     final foreground = state == AppLifecycleState.resumed;
+    if (foreground && widget.clients.any((c) => c.isLogged())) {
+      BubblBackgroundService.start();
+    }
     for (final client in widget.clients) {
       client.syncPresence = state == AppLifecycleState.resumed
           ? null
           : PresenceType.unavailable;
       if (PlatformInfos.isMobile) {
-        client.backgroundSync = foreground;
+        client.backgroundSync = foreground || BubblBackgroundService.active;
         client.requestHistoryOnLimitedTimeline = !foreground;
         Logs().v('Set background sync to', foreground);
       }
