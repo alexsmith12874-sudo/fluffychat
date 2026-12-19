@@ -303,13 +303,13 @@ class P2PTransferService {
       }
       if (next == null) return;
       if (!await _onWifi()) return;
-      final room = client.getRoomById(next.roomId);
+      final room = client.getRoomById(RoomId(next.roomId));
       if (room == null) {
         _pending.remove(next.eventId);
         _save();
         return;
       }
-      final event = await room.getEventById(next.eventId);
+      final event = await room.getEventById(EventId(next.eventId));
       if (event == null) {
         next.nextAt = now + const Duration(minutes: 5).inMilliseconds;
         return;
