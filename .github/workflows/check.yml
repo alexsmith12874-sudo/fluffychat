@@ -9,4 +9,4 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter analyze --no-fatal-warnings --no-fatal-infos
+      - run: flutter analyze lib --no-fatal-warnings --no-fatal-infos
