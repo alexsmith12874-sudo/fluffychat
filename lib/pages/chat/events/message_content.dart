@@ -8,6 +8,8 @@ import 'dart:math';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/pages/chat/events/poll.dart';
+import 'package:fluffychat/pages/chat/events/p2p_file_card.dart';
+import 'package:fluffychat/utils/p2p/p2p_transfer_service.dart';
 import 'package:fluffychat/pages/chat/events/video_player.dart';
 import 'package:fluffychat/pages/image_viewer/image_viewer.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +56,10 @@ class MessageContent extends StatelessWidget {
       case EventTypes.Message:
       case EventTypes.Encrypted:
       case EventTypes.Sticker:
+        if (!event.redacted &&
+            event.content.containsKey(P2PTransferService.contentKey)) {
+          return P2PFileCard(event: event, textColor: textColor);
+        }
         switch (event.messageType) {
           case MessageTypes.Image:
           case MessageTypes.Sticker:

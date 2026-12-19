@@ -27,6 +27,7 @@ import 'package:fluffychat/utils/matrix_sdk_extensions/event_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/filtered_timeline_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_locals.dart';
 import 'package:fluffychat/utils/ogg_opus_remuxer.dart';
+import 'package:fluffychat/utils/p2p/p2p_transfer_service.dart';
 import 'package:fluffychat/utils/other_party_can_receive.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:fluffychat/utils/show_scaffold_dialog.dart';
@@ -837,6 +838,23 @@ class ChatController extends State<ChatPageWithRoom>
     });
   }
 
+  Future<void> sendDirectFileAction() async {
+    final service = P2PTransferService.of(room.client);
+    if (service == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Direct transfer is not available on this device.'),
+        ),
+      );
+      return;
+    }
+    final files = await selectFiles(context, allowMultiple: true);
+    if (files.isEmpty) return;
+    for (final file in files) {
+      await service.offerFile(room, file);
+    }
+  }
+
   Future<void> sendFileAction({FileType type = FileType.any}) async {
     final files = await selectFiles(context, allowMultiple: true, type: type);
     if (files.isEmpty) return;
@@ -1560,6 +1578,9 @@ class ChatController extends State<ChatPageWithRoom>
       case AddPopupMenuActions.file:
         sendFileAction();
         return;
+      case AddPopupMenuActions.directFile:
+        sendDirectFileAction();
+        return;
       case AddPopupMenuActions.image:
         sendFileAction(type: FileType.image);
         return;
@@ -1787,6 +1808,7 @@ enum AddPopupMenuActions {
   image,
   video,
   file,
+  directFile,
   poll,
   photoCamera,
   videoCamera,

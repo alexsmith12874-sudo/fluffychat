@@ -176,6 +176,20 @@ class ChatInputRow extends StatelessWidget {
                             contentPadding: const EdgeInsets.all(0),
                           ),
                         ),
+                        PopupMenuItem(
+                          value: AddPopupMenuActions.directFile,
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor:
+                                  theme.colorScheme.onPrimaryContainer,
+                              foregroundColor:
+                                  theme.colorScheme.primaryContainer,
+                              child: const Icon(Icons.bolt_outlined),
+                            ),
+                            title: const Text('Send directly (any size)'),
+                            contentPadding: const EdgeInsets.all(0),
+                          ),
+                        ),
                         PopupMenuDivider(),
                         if (PlatformInfos.isMobile) ...[
                           PopupMenuItem(
