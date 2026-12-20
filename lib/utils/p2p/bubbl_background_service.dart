@@ -11,6 +11,9 @@ abstract class BubblBackgroundService {
   /// True while the long-running background service is running.
   static bool active = false;
 
+  /// Temporarily switched off while we track down a crash.
+  static const bool enabled = false;
+
   static bool _starting = false;
 
   /// Last reason the service could not start (null if none).
@@ -18,7 +21,7 @@ abstract class BubblBackgroundService {
   static const String _askedKey = 'bubbl_background_asked_v1';
 
   static Future<void> start() async {
-    if (!PlatformInfos.isAndroid || active || _starting) return;
+    if (!enabled || !PlatformInfos.isAndroid || active || _starting) return;
     _starting = true;
     try {
       FlutterForegroundTask.init(
