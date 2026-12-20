@@ -8,13 +8,15 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:matrix/matrix.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-enum P2PPhase { idle, waiting, connecting, transferring, done, failed }
+enum P2PPhase { idle, queued, waiting, connecting, transferring, done, failed }
 
 class P2PTransferState {
   final P2PPhase phase;
@@ -71,6 +73,53 @@ class _Offered {
   _Offered(this.room, this.file, this.name, this.size);
 }
 
+class _Pending {
+  final String roomId;
+  final String eventId;
+  final String transferId;
+  final int firstSeen;
+  int attempts;
+  int nextAt;
+
+  _Pending({
+    required this.roomId,
+    required this.eventId,
+    required this.transferId,
+    required this.firstSeen,
+    required this.nextAt,
+    this.attempts = 0,
+  });
+
+  Map<String, Object> toJson() => {
+    'r': roomId,
+    'e': eventId,
+    't': transferId,
+    'f': firstSeen,
+    'a': attempts,
+    'n': nextAt,
+  };
+
+  static _Pending? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final r = raw['r'];
+    final e = raw['e'];
+    final t = raw['t'];
+    final f = raw['f'];
+    final a = raw['a'];
+    final n = raw['n'];
+    if (r is! String || e is! String || t is! String) return null;
+    if (f is! int || a is! int || n is! int) return null;
+    return _Pending(
+      roomId: r,
+      eventId: e,
+      transferId: t,
+      firstSeen: f,
+      attempts: a,
+      nextAt: n,
+    );
+  }
+}
+
 class _Session {
   final String id;
   final String transferId;
@@ -83,6 +132,7 @@ class _Session {
   bool closed = false;
   bool finished = false;
   bool started = false;
+  String? eventId;
 
   // Receiver side
   IOSink? sink;
@@ -109,6 +159,12 @@ class P2PTransferService {
   static const int _maxBuffered = 1024 * 1024;
   static const Duration _connectTimeout = Duration(seconds: 30);
 
+  // Automatic downloads: retry after 1, 2, 5, 15 and then every 60 minutes.
+  static const List<int> _backoffMinutes = [1, 2, 5, 15, 60];
+  static const Duration _giveUpAfter = Duration(days: 3);
+  static const String _pendingKey = 'bubbl_p2p_pending_v1';
+  static const String _doneKey = 'bubbl_p2p_done_v1';
+
   static const Map<String, dynamic> _iceConfig = {
     'iceServers': [
       {'urls': 'stun:stun.l.google.com:19302'},
@@ -130,9 +186,182 @@ class P2PTransferService {
   final Map<String, _Offered> _offered = {};
   final Map<String, _Session> _sessions = {};
   final Map<String, ValueNotifier<P2PTransferState>> _states = {};
+  final Map<String, _Pending> _pending = {};
+  final List<String> _done = [];
+  SharedPreferences? _prefs;
+  bool _ticking = false;
 
   P2PTransferService._(this.client) {
     client.onTimelineEvent.stream.listen(_onEvent);
+    unawaited(_init());
+  }
+
+  String get _pendingPrefsKey => '${_pendingKey}_${client.clientName}';
+  String get _donePrefsKey => '${_doneKey}_${client.clientName}';
+
+  Future<void> _init() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _prefs = prefs;
+      for (final raw
+          in prefs.getStringList(_pendingPrefsKey) ?? const <String>[]) {
+        try {
+          final p = _Pending.fromJson(jsonDecode(raw));
+          if (p == null) continue;
+          _pending[p.eventId] = p;
+          _setState(
+            p.transferId,
+            const P2PTransferState(
+              P2PPhase.queued,
+              message: 'Will download automatically on Wi-Fi.',
+            ),
+          );
+        } catch (_) {}
+      }
+      _done.addAll(prefs.getStringList(_donePrefsKey) ?? const <String>[]);
+    } catch (e) {
+      Logs().w('[Bubbl P2P] Could not load pending downloads: $e');
+    }
+    Timer.periodic(const Duration(seconds: 30), (_) => _tick());
+    unawaited(_tick());
+  }
+
+  void _save() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    if (_done.length > 300) _done.removeRange(0, _done.length - 300);
+    prefs.setStringList(
+      _pendingPrefsKey,
+      _pending.values.map((p) => jsonEncode(p.toJson())).toList(),
+    );
+    prefs.setStringList(_donePrefsKey, _done);
+  }
+
+  Future<bool> _onWifi() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return results.contains(ConnectivityResult.wifi) ||
+          results.contains(ConnectivityResult.ethernet);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Receiver: remember a new file card so it downloads by itself.
+  void _enqueue(Event event, P2PFileInfo info) {
+    // Only chats with one other person download automatically, so a stranger
+    // in a big group cannot fill your phone.
+    final joined = event.room.summary.mJoinedMemberCount ?? 99;
+    if (!event.room.isDirectChat && joined > 2) return;
+    final eventId = event.eventId;
+    if (_pending.containsKey(eventId) || _done.contains(eventId)) return;
+    if (DateTime.now().difference(event.originServerTs) > _giveUpAfter) return;
+    if (stateFor(info.id).value.phase != P2PPhase.idle) return;
+    _pending[eventId] = _Pending(
+      roomId: event.room.id,
+      eventId: eventId,
+      transferId: info.id,
+      firstSeen: DateTime.now().millisecondsSinceEpoch,
+      nextAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    _setState(
+      info.id,
+      P2PTransferState(
+        P2PPhase.queued,
+        total: info.size,
+        message: 'Will download automatically on Wi-Fi.',
+      ),
+    );
+    _save();
+    unawaited(_tick());
+  }
+
+  /// Starts the next due automatic download, one at a time, on Wi-Fi only.
+  /// Catches file cards that arrived while the app was asleep.
+  void _scanLastEvents() {
+    try {
+      for (final room in client.rooms) {
+        final last = room.lastEvent;
+        if (last == null || last.senderId == client.userID) continue;
+        if (last.type != EventTypes.Message) continue;
+        final info = P2PFileInfo.fromEvent(last);
+        if (info != null) _enqueue(last, info);
+      }
+    } catch (e) {
+      Logs().w('[Bubbl P2P] Scan for new files failed: $e');
+    }
+  }
+
+  Future<void> _tick() async {
+    if (_ticking) return;
+    _scanLastEvents();
+    if (_pending.isEmpty) return;
+    _ticking = true;
+    try {
+      if (_sessions.values.any((s) => !s.isSender)) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _Pending? next;
+      for (final p in List<_Pending>.of(_pending.values)) {
+        if (now - p.firstSeen > _giveUpAfter.inMilliseconds) {
+          _pending.remove(p.eventId);
+          _setState(
+            p.transferId,
+            const P2PTransferState(
+              P2PPhase.failed,
+              message: 'The sender was not online for 3 days. Tap Try again.',
+            ),
+          );
+          _save();
+          continue;
+        }
+        if (p.nextAt <= now) {
+          next = p;
+          break;
+        }
+      }
+      if (next == null) return;
+      if (!await _onWifi()) return;
+      final room = client.getRoomById(RoomId(next.roomId));
+      if (room == null) {
+        _pending.remove(next.eventId);
+        _save();
+        return;
+      }
+      final event = await room.getEventById(EventId(next.eventId));
+      if (event == null) {
+        next.nextAt = now + const Duration(minutes: 5).inMilliseconds;
+        return;
+      }
+      await startReceive(event);
+    } catch (e) {
+      Logs().w('[Bubbl P2P] Automatic download check failed: $e');
+    } finally {
+      _ticking = false;
+    }
+  }
+
+  /// Returns true if the download will be retried automatically.
+  bool _scheduleRetry(_Session session) {
+    final eventId = session.eventId;
+    final pending = eventId == null ? null : _pending[eventId];
+    if (pending == null) return false;
+    final index = pending.attempts < _backoffMinutes.length
+        ? pending.attempts
+        : _backoffMinutes.length - 1;
+    pending.attempts++;
+    pending.nextAt =
+        DateTime.now().millisecondsSinceEpoch +
+        Duration(minutes: _backoffMinutes[index]).inMilliseconds;
+    _save();
+    return true;
+  }
+
+  void _markDone(_Session session) {
+    final eventId = session.eventId;
+    if (eventId == null) return;
+    _pending.remove(eventId);
+    _done.add(eventId);
+    _save();
   }
 
   ValueNotifier<P2PTransferState> stateFor(String transferId) =>
@@ -209,7 +438,9 @@ class P2PTransferService {
       transferId: info.id,
       room: event.room,
       isSender: false,
-    )..total = info.size;
+    )
+      ..total = info.size
+      ..eventId = event.eventId;
     _sessions[sid] = session;
     _setState(
       info.id,
@@ -239,8 +470,13 @@ class P2PTransferService {
   // ---------------------------------------------------------------------
 
   void _onEvent(Event event) {
-    if (event.type != signalType) return;
     if (event.senderId == client.userID) return;
+    if (event.type == EventTypes.Message) {
+      final info = P2PFileInfo.fromEvent(event);
+      if (info != null) _enqueue(event, info);
+      return;
+    }
+    if (event.type != signalType) return;
     if (DateTime.now().difference(event.originServerTs) >
         const Duration(minutes: 2)) {
       return;
@@ -547,6 +783,7 @@ class P2PTransferService {
             return;
           }
           session.finished = true;
+          _markDone(session);
           _setState(
             session.transferId,
             P2PTransferState(
@@ -604,12 +841,15 @@ class P2PTransferService {
     Logs().w('[Bubbl P2P] ${session.transferId}: $message');
     final isSender = session.isSender;
     final total = session.total;
+    final willRetry = !isSender && _scheduleRetry(session);
     _setState(
       session.transferId,
       P2PTransferState(
         P2PPhase.failed,
         total: total,
-        message: message,
+        message: willRetry
+            ? '$message Bubbl will retry automatically.'
+            : message,
       ),
     );
     _close(session);

@@ -67,6 +67,20 @@ abstract class BubblBackgroundService {
         ),
       );
 
+      // Notification permission first: Android hides the service
+      // notification if the permission is missing when the service starts.
+      try {
+        final permission =
+            await FlutterForegroundTask.checkNotificationPermission();
+        if (permission != NotificationPermission.granted) {
+          await FlutterForegroundTask.requestNotificationPermission().timeout(
+            const Duration(seconds: 45),
+          );
+        }
+      } catch (e, s) {
+        Logs().w('[Bubbl] Notification permission request failed', e, s);
+      }
+
       // A short-lived service may already be running (started for a push
       // message). Replace it with the long-running one.
       if (await FlutterForegroundTask.isRunningService) {
@@ -97,11 +111,6 @@ abstract class BubblBackgroundService {
 
   static Future<void> _askPermissions() async {
     try {
-      final permission =
-          await FlutterForegroundTask.checkNotificationPermission();
-      if (permission != NotificationPermission.granted) {
-        await FlutterForegroundTask.requestNotificationPermission();
-      }
       final prefs = await SharedPreferences.getInstance();
       if (!(prefs.getBool(_askedKey) ?? false)) {
         await prefs.setBool(_askedKey, true);
