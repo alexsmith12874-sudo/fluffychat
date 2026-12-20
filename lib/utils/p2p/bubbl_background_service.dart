@@ -76,6 +76,9 @@ abstract class BubblBackgroundService {
         serviceTypes: [ForegroundServiceTypes.remoteMessaging],
         notificationTitle: 'Bubbl is connected',
         notificationText: 'Ready to send and receive files',
+        notificationIcon: const NotificationIcon(
+          metaDataName: 'com.bubbl.chat.notification_icon',
+        ),
       );
       active = result is ServiceRequestSuccess;
       Logs().i('[Bubbl] Background service started: $active ($result)');
