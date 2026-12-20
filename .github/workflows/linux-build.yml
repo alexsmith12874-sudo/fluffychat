@@ -1,0 +1,21 @@
+name: Build Linux
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install curl clang cmake ninja-build pkg-config libgtk-3-dev libblkid-dev liblzma-dev libjsoncpp-dev cmake-data libsecret-1-dev libsecret-1-0 librhash1 libssl-dev libwebkit2gtk-4.1-dev libpulse-dev -y
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: dtolnay/rust-toolchain@stable
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Create archive
+        run: tar -czf bubbl-linux-x64.tar.gz -C build/linux/x64/release/bundle/ .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bubbl-linux
+          path: bubbl-linux-x64.tar.gz
