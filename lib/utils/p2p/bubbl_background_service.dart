@@ -16,6 +16,9 @@ abstract class BubblBackgroundService {
   /// Master switch for the background service.
   static const bool enabled = true;
 
+  /// Switched off while we capture the real crash with adb.
+  static const bool useCrashGuard = false;
+
   static bool _starting = false;
 
   /// Last reason the service could not start (null if none).
@@ -31,7 +34,7 @@ abstract class BubblBackgroundService {
       // phone probably killed the app because of the service. Stay off so
       // the app keeps opening.
       final guard = await SharedPreferences.getInstance();
-      if (guard.getBool(_crashKey) ?? false) {
+      if (useCrashGuard && (guard.getBool(_crashKey) ?? false)) {
         lastError = 'Disabled after a crash on the previous start';
         Logs().w('[Bubbl] Background service disabled by crash guard');
         return;
