@@ -65,12 +65,14 @@ String p2pFormatBytes(int bytes) {
 }
 
 class _Offered {
-  final Room room;
+  final String roomId;
   final XFile file;
   final String name;
   final int size;
+  final int offeredAt;
 
-  _Offered(this.room, this.file, this.name, this.size);
+  _Offered(this.roomId, this.file, this.name, this.size, {int? offeredAt})
+    : offeredAt = offeredAt ?? DateTime.now().millisecondsSinceEpoch;
 }
 
 class _Pending {
@@ -198,6 +200,66 @@ class P2PTransferService {
 
   String get _pendingPrefsKey => '${_pendingKey}_${client.clientName}';
   String get _donePrefsKey => '${_doneKey}_${client.clientName}';
+  String get _offersPrefsKey => 'bubbl_p2p_offers_v1_${client.clientName}';
+
+  static const Duration _offerLifetime = Duration(days: 14);
+
+  /// Sender: remember which files are on offer, so they survive a restart.
+  void _saveOffers() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final cutoff = DateTime.now().millisecondsSinceEpoch -
+        _offerLifetime.inMilliseconds;
+    _offered.removeWhere((_, o) => o.offeredAt < cutoff);
+    prefs.setStringList(
+      _offersPrefsKey,
+      _offered.entries
+          .where((e) => e.value.file.path.isNotEmpty)
+          .map(
+            (e) => jsonEncode({
+              'id': e.key,
+              'roomId': e.value.roomId,
+              'path': e.value.file.path,
+              'name': e.value.name,
+              'size': e.value.size,
+              'at': e.value.offeredAt,
+            }),
+          )
+          .toList(),
+    );
+  }
+
+  void _loadOffers(SharedPreferences prefs) {
+    final cutoff = DateTime.now().millisecondsSinceEpoch -
+        _offerLifetime.inMilliseconds;
+    for (final raw in prefs.getStringList(_offersPrefsKey) ?? const <String>[]) {
+      try {
+        final m = jsonDecode(raw);
+        if (m is! Map) continue;
+        final id = m['id'] as String;
+        final path = m['path'] as String;
+        final at = (m['at'] as num).toInt();
+        if (at < cutoff || !File(path).existsSync()) continue;
+        final size = (m['size'] as num).toInt();
+        final name = m['name'] as String;
+        _offered[id] = _Offered(
+          m['roomId'] as String,
+          XFile(path, name: name),
+          name,
+          size,
+          offeredAt: at,
+        );
+        _setState(
+          id,
+          P2PTransferState(
+            P2PPhase.waiting,
+            total: size,
+            message: 'Waiting for the other person to download.',
+          ),
+        );
+      } catch (_) {}
+    }
+  }
 
   Future<void> _init() async {
     try {
@@ -219,6 +281,8 @@ class P2PTransferService {
         } catch (_) {}
       }
       _done.addAll(prefs.getStringList(_donePrefsKey) ?? const <String>[]);
+      _loadOffers(prefs);
+      _saveOffers();
     } catch (e) {
       Logs().w('[Bubbl P2P] Could not load pending downloads: $e');
     }
@@ -403,7 +467,8 @@ class P2PTransferService {
     final id = _randomId();
     final size = await file.length();
     final name = file.name;
-    _offered[id] = _Offered(room, file, name, size);
+    _offered[id] = _Offered(room.id, file, name, size);
+    _saveOffers();
     _setState(
       id,
       P2PTransferState(
@@ -501,7 +566,7 @@ class P2PTransferService {
 
   Future<void> _onRequest(Event event, String transferId, String sid) async {
     final offered = _offered[transferId];
-    if (offered == null || offered.room.id != event.room.id) return;
+    if (offered == null || offered.roomId != event.room.id) return;
     if (_sessions.containsKey(sid)) return;
     final session = _Session(
       id: sid,
