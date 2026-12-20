@@ -2,6 +2,8 @@
 // person can download a file from this phone (and this phone can receive
 // files) without Bubbl being open on screen.
 
+import 'dart:async';
+
 import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:matrix/matrix.dart';
@@ -11,19 +13,35 @@ abstract class BubblBackgroundService {
   /// True while the long-running background service is running.
   static bool active = false;
 
-  /// Temporarily switched off while we track down a crash.
-  static const bool enabled = false;
+  /// Master switch for the background service.
+  static const bool enabled = true;
 
   static bool _starting = false;
 
   /// Last reason the service could not start (null if none).
   static String? lastError;
+  static const String _crashKey = 'bubbl_background_crashed_v1';
   static const String _askedKey = 'bubbl_background_asked_v1';
 
   static Future<void> start() async {
     if (!enabled || !PlatformInfos.isAndroid || active || _starting) return;
     _starting = true;
     try {
+      // Crash guard: if the previous start never survived 10 seconds, the
+      // phone probably killed the app because of the service. Stay off so
+      // the app keeps opening.
+      final guard = await SharedPreferences.getInstance();
+      if (guard.getBool(_crashKey) ?? false) {
+        lastError = 'Disabled after a crash on the previous start';
+        Logs().w('[Bubbl] Background service disabled by crash guard');
+        return;
+      }
+      await guard.setBool(_crashKey, true);
+      Timer(const Duration(seconds: 10), () async {
+        try {
+          (await SharedPreferences.getInstance()).remove(_crashKey);
+        } catch (_) {}
+      });
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
           channelId: 'bubbl_connected',
