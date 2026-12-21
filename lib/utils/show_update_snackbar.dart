@@ -89,6 +89,8 @@ abstract class UpdateNotifier {
   }
 
   static Future<void> showUpdateDialog(BuildContext context) async {
+    // Bubbl: no FluffyChat release notes or support pop-ups.
+    if (!AppSettings.checkForUpdates.value) return;
     final l10n = L10n.of(context);
     final currentVersion = await PlatformInfos.getVersion();
     final store = await SharedPreferences.getInstance();

@@ -1,9 +1,13 @@
 // Bubbl: the chat card for a file that is sent directly phone-to-phone.
 
+import 'dart:io';
+
 import 'package:fluffychat/utils/p2p/p2p_transfer_service.dart';
+import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class P2PFileCard extends StatelessWidget {
   final Event event;
@@ -109,7 +113,8 @@ class P2PFileCard extends StatelessWidget {
           style: TextStyle(color: textColor, fontSize: 12),
         ),
       );
-    } else if (state.phase == P2PPhase.failed) {
+    } else if (state.phase == P2PPhase.failed ||
+        state.phase == P2PPhase.queued) {
       children.add(
         Text(
           state.message ?? 'Transfer failed',
@@ -148,18 +153,42 @@ class P2PFileCard extends StatelessWidget {
       }
     } else {
       if (state.phase == P2PPhase.done && state.savedPath != null) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: TextButton.icon(
-              icon: const Icon(Icons.ios_share_outlined),
-              label: const Text('Save or open'),
-              onPressed: () => SharePlus.instance.share(
-                ShareParams(files: [XFile(state.savedPath!)]),
+        final savedPath = state.savedPath!;
+        if (PlatformInfos.isDesktop) {
+          // The phone share sheet does not exist on desktop.
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                children: [
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new_outlined),
+                    label: const Text('Open'),
+                    onPressed: () => launchUrl(Uri.file(savedPath)),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.folder_open_outlined),
+                    label: const Text('Show in folder'),
+                    onPressed: () => _showInFolder(savedPath),
+                  ),
+                ],
               ),
             ),
-          ),
-        );
+          );
+        } else {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton.icon(
+                icon: const Icon(Icons.ios_share_outlined),
+                label: const Text('Save or open'),
+                onPressed: () => SharePlus.instance.share(
+                  ShareParams(files: [XFile(savedPath)]),
+                ),
+              ),
+            ),
+          );
+        }
       } else if (!busy && state.phase != P2PPhase.waiting) {
         children.add(
           Padding(
@@ -167,7 +196,11 @@ class P2PFileCard extends StatelessWidget {
             child: TextButton.icon(
               icon: const Icon(Icons.download_outlined),
               label: Text(
-                state.phase == P2PPhase.failed ? 'Try again' : 'Download',
+                state.phase == P2PPhase.failed
+                    ? 'Try again'
+                    : state.phase == P2PPhase.queued
+                    ? 'Download now'
+                    : 'Download',
               ),
               onPressed: () => service.startReceive(event),
             ),
@@ -189,4 +222,17 @@ class P2PFileCard extends StatelessWidget {
       children: children,
     );
   }
+}
+
+/// Desktop: open the folder that holds a received file and select the file.
+Future<void> _showInFolder(String path) async {
+  try {
+    if (PlatformInfos.isWindows) {
+      await Process.run('explorer.exe', ['/select,${path.replaceAll('/', '\\')}']);
+    } else if (PlatformInfos.isMacOS) {
+      await Process.run('open', ['-R', path]);
+    } else {
+      await launchUrl(Uri.file(File(path).parent.path));
+    }
+  } catch (_) {}
 }
