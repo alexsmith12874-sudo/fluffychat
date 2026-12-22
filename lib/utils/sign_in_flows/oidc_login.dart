@@ -24,7 +24,9 @@ Future<void> oidcLoginFlow(
 
   final (redirectUrl, urlScheme) = calcRedirectUrl();
 
-  final clientUri = Uri.parse(AppSettings.website.value);
+  // On web the client, logo and policy links must live on the same host as the
+  // redirect URL (matrix.org requires this), so derive them from the site itself.
+  final clientUri = kIsWeb ? redirectUrl : Uri.parse(AppSettings.website.value);
   final supportWebPlatform =
       kIsWeb &&
       kReleaseMode &&
@@ -44,9 +46,13 @@ Future<void> oidcLoginFlow(
     clientInformation: OidcClientInformation(
       clientName: AppSettings.applicationName.value,
       clientUri: clientUri,
-      logoUri: Uri.parse(AppSettings.logoUrl.value),
-      tosUri: Uri.parse(AppSettings.tos.value),
-      policyUri: Uri.parse(AppSettings.privacyPolicy.value),
+      logoUri: kIsWeb
+          ? redirectUrl.resolve('icons/Icon-192.png')
+          : Uri.parse(AppSettings.logoUrl.value),
+      tosUri: kIsWeb ? redirectUrl : Uri.parse(AppSettings.tos.value),
+      policyUri: kIsWeb
+          ? redirectUrl
+          : Uri.parse(AppSettings.privacyPolicy.value),
     ),
   );
 
