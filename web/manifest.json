@@ -1,11 +1,11 @@
 {
-    "name": "FluffyChat",
-    "short_name": "FluffyChat",
+    "name": "Bubbl",
+    "short_name": "Bubbl",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#FFFFFF",
-    "theme_color": "#41a2bc",
-    "description": "The cutest messenger in the Matrix network",
+    "background_color": "#0B0D14",
+    "theme_color": "#0B0D14",
+    "description": "Chat and send big files directly, phone to phone",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
