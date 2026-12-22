@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fluffychat/utils/p2p/p2p_transfer_service.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 import 'package:share_plus/share_plus.dart';
@@ -124,7 +125,7 @@ class P2PFileCard extends StatelessWidget {
     } else if (state.phase == P2PPhase.done && state.savedPath != null) {
       children.add(
         Text(
-          'Received. Saved inside Bubbl.',
+          kIsWeb ? 'Received. ${state.savedPath}' : 'Received. Saved inside Bubbl.',
           style: TextStyle(color: textColor, fontSize: 12),
         ),
       );
@@ -154,7 +155,9 @@ class P2PFileCard extends StatelessWidget {
     } else {
       if (state.phase == P2PPhase.done && state.savedPath != null) {
         final savedPath = state.savedPath!;
-        if (PlatformInfos.isDesktop) {
+        if (kIsWeb) {
+          // The browser already saved the file, nothing more to show.
+        } else if (PlatformInfos.isDesktop) {
           // The phone share sheet does not exist on desktop.
           children.add(
             Padding(

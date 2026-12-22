@@ -840,10 +840,15 @@ class ChatController extends State<ChatPageWithRoom>
 
   Future<void> sendDirectFileAction() async {
     final service = P2PTransferService.of(room.client);
-    if (service == null) {
+    if (service == null || kIsWeb) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Direct transfer is not available on this device.'),
+        SnackBar(
+          content: Text(
+            kIsWeb
+                ? 'Sending files directly from the browser is coming soon. '
+                      'You can already receive them here.'
+                : 'Direct transfer is not available on this device.',
+          ),
         ),
       );
       return;

@@ -16,6 +16,8 @@ import 'package:matrix/matrix.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fluffychat/utils/p2p/web_save_target.dart';
+
 enum P2PPhase { idle, queued, waiting, connecting, transferring, done, failed }
 
 class P2PTransferState {
@@ -139,6 +141,7 @@ class _Session {
   // Receiver side
   IOSink? sink;
   File? file;
+  WebSaveTarget? webTarget; // web only
   String name = 'file';
   int total = 0;
   int received = 0;
@@ -178,7 +181,6 @@ class P2PTransferService {
   static final Map<Client, P2PTransferService> _services = {};
 
   static void attach(Client client) {
-    if (kIsWeb) return;
     _services.putIfAbsent(client, () => P2PTransferService._(client));
   }
 
@@ -206,6 +208,7 @@ class P2PTransferService {
 
   /// Sender: remember which files are on offer, so they survive a restart.
   void _saveOffers() {
+    if (kIsWeb) return; // a browser tab cannot keep files across reloads
     final prefs = _prefs;
     if (prefs == null) return;
     final cutoff = DateTime.now().millisecondsSinceEpoch -
@@ -230,6 +233,7 @@ class P2PTransferService {
   }
 
   void _loadOffers(SharedPreferences prefs) {
+    if (kIsWeb) return;
     final cutoff = DateTime.now().millisecondsSinceEpoch -
         _offerLifetime.inMilliseconds;
     for (final raw in prefs.getStringList(_offersPrefsKey) ?? const <String>[]) {
@@ -313,6 +317,8 @@ class P2PTransferService {
 
   /// Receiver: remember a new file card so it downloads by itself.
   void _enqueue(Event event, P2PFileInfo info) {
+    // In a browser the save dialog needs a tap, so no automatic downloads.
+    if (kIsWeb) return;
     // Only chats with one other person download automatically, so a stranger
     // in a big group cannot fill your phone.
     final joined = event.room.summary.mJoinedMemberCount ?? 99;
@@ -497,6 +503,24 @@ class P2PTransferService {
         phase == P2PPhase.transferring) {
       return;
     }
+    // Web: ask where to save first, while the tap on "Download" is still fresh.
+    WebSaveTarget? webTarget;
+    if (kIsWeb) {
+      try {
+        webTarget = await WebSaveTarget.prepare(info.name, info.size);
+      } catch (e) {
+        _setState(
+          info.id,
+          P2PTransferState(
+            P2PPhase.failed,
+            total: info.size,
+            message: e is StateError ? e.message : 'Could not start saving: $e',
+          ),
+        );
+        return;
+      }
+      if (webTarget == null) return; // the save dialog was closed
+    }
     final sid = _randomId();
     final session = _Session(
       id: sid,
@@ -505,7 +529,8 @@ class P2PTransferService {
       isSender: false,
     )
       ..total = info.size
-      ..eventId = event.eventId;
+      ..eventId = event.eventId
+      ..webTarget = webTarget;
     _sessions[sid] = session;
     _setState(
       info.id,
@@ -817,15 +842,22 @@ class P2PTransferService {
           final size = data['size'];
           session.name = name is String ? name : 'file';
           session.total = size is int ? size : session.total;
-          final dir = await getApplicationDocumentsDirectory();
-          final folder = Directory('${dir.path}/Bubbl received');
-          await folder.create(recursive: true);
-          final safe = _safeName(session.name);
-          final file = File(
-            '${folder.path}/${DateTime.now().millisecondsSinceEpoch}_$safe',
-          );
-          session.file = file;
-          session.sink = file.openWrite();
+          if (kIsWeb) {
+            if (session.webTarget == null) {
+              _fail(session, 'No place to save the file was chosen.');
+              return;
+            }
+          } else {
+            final dir = await getApplicationDocumentsDirectory();
+            final folder = Directory('${dir.path}/Bubbl received');
+            await folder.create(recursive: true);
+            final safe = _safeName(session.name);
+            final file = File(
+              '${folder.path}/${DateTime.now().millisecondsSinceEpoch}_$safe',
+            );
+            session.file = file;
+            session.sink = file.openWrite();
+          }
           _setState(
             session.transferId,
             P2PTransferState(
@@ -838,6 +870,11 @@ class P2PTransferService {
           await session.sink?.flush();
           await session.sink?.close();
           session.sink = null;
+          if (kIsWeb && session.received != session.total) {
+            final target = session.webTarget;
+            session.webTarget = null;
+            await target?.abort();
+          }
           if (session.received != session.total) {
             _fail(
               session,
@@ -846,6 +883,12 @@ class P2PTransferService {
               '${p2pFormatBytes(session.total)}). Try again.',
             );
             return;
+          }
+          String? savedPath = session.file?.path;
+          if (kIsWeb) {
+            final target = session.webTarget;
+            session.webTarget = null;
+            savedPath = await target?.finish();
           }
           session.finished = true;
           _markDone(session);
@@ -856,17 +899,23 @@ class P2PTransferService {
               bytes: session.received,
               total: session.total,
               message: 'Received',
-              savedPath: session.file?.path,
+              savedPath: savedPath,
             ),
           );
           Future.delayed(const Duration(seconds: 2), () => _close(session));
         }
         return;
       }
-      final sink = session.sink;
-      if (sink == null) return;
       final bytes = message.binary;
-      sink.add(bytes);
+      if (kIsWeb) {
+        final target = session.webTarget;
+        if (target == null) return;
+        await target.write(bytes);
+      } else {
+        final sink = session.sink;
+        if (sink == null) return;
+        sink.add(bytes);
+      }
       session.received += bytes.length;
       if (session.received - session.lastReported >= 256 * 1024) {
         session.lastReported = session.received;
@@ -946,6 +995,11 @@ class P2PTransferService {
     session.sink = null;
     if (sink != null) {
       sink.close().catchError((_) {});
+    }
+    final webTarget = session.webTarget;
+    session.webTarget = null;
+    if (webTarget != null) {
+      webTarget.abort().catchError((_) {});
     }
     try {
       session.dc?.close();
