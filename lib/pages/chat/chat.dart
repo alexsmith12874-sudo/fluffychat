@@ -10,6 +10,7 @@ import 'package:collection/collection.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart' show openFiles;
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
@@ -840,20 +841,19 @@ class ChatController extends State<ChatPageWithRoom>
 
   Future<void> sendDirectFileAction() async {
     final service = P2PTransferService.of(room.client);
-    if (service == null || kIsWeb) {
+    if (service == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            kIsWeb
-                ? 'Sending files directly from the browser is coming soon. '
-                      'You can already receive them here.'
-                : 'Direct transfer is not available on this device.',
-          ),
+        const SnackBar(
+          content: Text('Direct transfer is not available on this device.'),
         ),
       );
       return;
     }
-    final files = await selectFiles(context, allowMultiple: true);
+    // Web: the browser's own picker keeps the file on disk instead of loading
+    // it into memory, which matters for big videos.
+    final files = kIsWeb
+        ? await openFiles()
+        : await selectFiles(context, allowMultiple: true);
     if (files.isEmpty) return;
     for (final file in files) {
       await service.offerFile(room, file);

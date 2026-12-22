@@ -4,11 +4,53 @@
 // large files never sit in memory. Other browsers collect the data and start a
 // normal download at the end, which is limited by memory.
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:universal_html/html.dart' as html;
+
+/// Reads a file the person picked in the browser, a few MB at a time, so a
+/// big video is never held in memory all at once.
+Stream<Uint8List> webReadChunks(XFile file) async* {
+  final path = file.path;
+  if (!path.startsWith('blob:')) {
+    // Not a browser file handle, use the normal reader.
+    yield* file.openRead();
+    return;
+  }
+  final request = await html.HttpRequest.request(path, responseType: 'blob');
+  final blob = request.response as html.Blob;
+  const slice = 2 * 1024 * 1024;
+  for (var start = 0; start < blob.size; start += slice) {
+    final end = min(start + slice, blob.size);
+    yield await _readSlice(blob.slice(start, end));
+  }
+}
+
+Future<Uint8List> _readSlice(html.Blob part) {
+  final reader = html.FileReader();
+  final done = Completer<Uint8List>();
+  reader.onLoadEnd.first.then((_) {
+    final result = reader.result;
+    if (done.isCompleted) return;
+    if (result is Uint8List) {
+      done.complete(result);
+    } else if (result is ByteBuffer) {
+      done.complete(result.asUint8List());
+    } else {
+      done.completeError('Could not read the file.');
+    }
+  });
+  reader.onError.first.then((_) {
+    if (!done.isCompleted) done.completeError('Could not read the file.');
+  });
+  reader.readAsArrayBuffer(part);
+  return done.future;
+}
 
 abstract class WebSaveTarget {
   /// Files above this size are refused where streaming to disk is missing.

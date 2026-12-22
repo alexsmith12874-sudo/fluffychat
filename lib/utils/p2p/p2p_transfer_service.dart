@@ -768,7 +768,9 @@ class P2PTransferService {
       var sent = 0;
       var sinceCheck = 0;
       var lastReport = 0;
-      await for (final data in offered.file.openRead()) {
+      final source =
+          kIsWeb ? webReadChunks(offered.file) : offered.file.openRead();
+      await for (final data in source) {
         for (var i = 0; i < data.length; i += _chunkSize) {
           if (session.closed) return;
           final end = min(i + _chunkSize, data.length);
@@ -779,9 +781,11 @@ class P2PTransferService {
               await Future.delayed(const Duration(milliseconds: 10));
             }
           }
+          final chunk = Uint8List.sublistView(data, i, end);
           await dc.send(
             rtc.RTCDataChannelMessage.fromBinary(
-              Uint8List.sublistView(data, i, end),
+              // Web: a plain copy, so the browser sends exactly this piece.
+              kIsWeb ? Uint8List.fromList(chunk) : chunk,
             ),
           );
           sinceCheck++;
