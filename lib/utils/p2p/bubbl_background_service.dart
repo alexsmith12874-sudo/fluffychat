@@ -27,9 +27,20 @@ abstract class BubblBackgroundService {
   static const String _askedKey = 'bubbl_background_asked_v1';
 
   static Future<void> start() async {
-    if (!enabled || !PlatformInfos.isAndroid || active || _starting) return;
+    if (!enabled || !PlatformInfos.isAndroid || _starting) return;
     _starting = true;
     try {
+      // The phone can stop the service while the app itself stays alive. So
+      // "active" is not trusted on its own: only skip if it really runs.
+      if (active) {
+        try {
+          if (await FlutterForegroundTask.isRunningService) return;
+        } catch (_) {
+          return;
+        }
+        Logs().w('[Bubbl] Background service was stopped, starting it again');
+        active = false;
+      }
       // Crash guard: if the previous start never survived 10 seconds, the
       // phone probably killed the app because of the service. Stay off so
       // the app keeps opening.
