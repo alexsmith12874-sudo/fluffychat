@@ -25,7 +25,18 @@ jobs:
           }
           EOF
       - name: Create signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Using PERMANENT signing key"
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.jks\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" > android/key.properties
+            exit 0
+          fi
+          echo "No permanent key found, using throwaway key"
           F=$(ls android/app/build.gradle* | head -1)
           grep -n -i "password\|alias\|storeFile" $F || true
           SP=$(grep -oE 'storePassword *= *"[^"]*"' $F | head -1 | sed -E 's/.*"([^"]*)"/\1/')
