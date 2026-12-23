@@ -13,8 +13,10 @@ import 'package:fluffychat/utils/adaptive_bottom_sheet.dart';
 import 'package:fluffychat/utils/fluffy_share.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:fluffychat/utils/url_launcher.dart';
+import 'package:fluffychat/widgets/future_loading_dialog.dart';
 import 'package:fluffychat/widgets/matrix.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 
@@ -84,6 +86,29 @@ class NewPrivateChatController extends State<NewPrivateChat> {
   }
 
   void inviteAction() => FluffyShare.shareInviteLink(context);
+
+  static const String personalNotesName = 'Personal notes';
+
+  /// Opens the chat with yourself, and creates it the first time.
+  Future<void> openPersonalNotesAction() async {
+    final client = Matrix.of(context).client;
+    final result = await showFutureLoadingDialog<String>(
+      context: context,
+      future: () async {
+        for (final room in client.rooms) {
+          if (room.membership == Membership.join &&
+              room.name == personalNotesName &&
+              (room.summary.mJoinedMemberCount ?? 0) == 1) {
+            return room.id;
+          }
+        }
+        return await client.createGroupChat(groupName: personalNotesName);
+      },
+    );
+    final roomId = result.result;
+    if (roomId == null || !mounted) return;
+    context.go('/rooms/$roomId');
+  }
 
   Future<void> openScannerAction() async {
     final l10n = L10n.of(context);

@@ -41,7 +41,10 @@ class P2PFileInfo {
   final String name;
   final int size;
 
-  const P2PFileInfo(this.id, this.name, this.size);
+  /// The device that offered the file (used for chats with yourself).
+  final String? dev;
+
+  const P2PFileInfo(this.id, this.name, this.size, [this.dev]);
 
   static P2PFileInfo? fromEvent(Event event) {
     final raw = event.content[P2PTransferService.contentKey];
@@ -50,8 +53,23 @@ class P2PFileInfo {
     final name = raw['name'];
     final size = raw['size'];
     if (id is! String || name is! String || size is! int) return null;
-    return P2PFileInfo(id, name, size);
+    final dev = raw['dev'];
+    return P2PFileInfo(id, name, size, dev is String ? dev : null);
   }
+}
+
+/// True if this event was sent by this very device. In a normal chat every
+/// event from your own account counts as yours, as before. Only in a chat
+/// where you are the only member (Personal notes) is an event from another
+/// device of yours treated as coming from someone else.
+bool p2pSentByThisDevice(Event event) {
+  final client = event.room.client;
+  if (event.senderId != client.userID) return false;
+  final joined = event.room.summary.mJoinedMemberCount ?? 99;
+  if (joined > 1) return true;
+  final raw = event.content[P2PTransferService.contentKey];
+  final dev = raw is Map ? raw['dev'] : event.content['dev'];
+  return dev is! String || dev == client.deviceID;
 }
 
 String p2pFormatBytes(int bytes) {
@@ -352,7 +370,7 @@ class P2PTransferService {
     try {
       for (final room in client.rooms) {
         final last = room.lastEvent;
-        if (last == null || last.senderId == client.userID) continue;
+        if (last == null || p2pSentByThisDevice(last)) continue;
         if (last.type != EventTypes.Message) continue;
         final info = P2PFileInfo.fromEvent(last);
         if (info != null) _enqueue(last, info);
@@ -458,8 +476,9 @@ class P2PTransferService {
   }
 
   Future<void> _signal(Room room, Map<String, dynamic> content) async {
+    final deviceId = client.deviceID;
     await room.sendEvent(
-      content,
+      {...content, if (deviceId != null) 'dev': deviceId},
       type: signalType,
       displayPendingEvent: false,
     );
@@ -486,7 +505,12 @@ class P2PTransferService {
     await room.sendEvent({
       'msgtype': MessageTypes.Text,
       'body': '📎 $name (${p2pFormatBytes(size)}) - sent directly with Bubbl',
-      contentKey: {'id': id, 'name': name, 'size': size},
+      contentKey: {
+        'id': id,
+        'name': name,
+        'size': size,
+        if (client.deviceID != null) 'dev': client.deviceID,
+      },
     });
   }
 
@@ -560,7 +584,7 @@ class P2PTransferService {
   // ---------------------------------------------------------------------
 
   void _onEvent(Event event) {
-    if (event.senderId == client.userID) return;
+    if (p2pSentByThisDevice(event)) return;
     if (event.type == EventTypes.Message) {
       final info = P2PFileInfo.fromEvent(event);
       if (info != null) _enqueue(event, info);

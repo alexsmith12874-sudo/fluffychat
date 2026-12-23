@@ -138,6 +138,20 @@ class NewPrivateChatView extends StatelessWidget {
                           ListTile(
                             leading: CircleAvatar(
                               backgroundColor:
+                                  theme.colorScheme.primaryContainer,
+                              foregroundColor:
+                                  theme.colorScheme.onPrimaryContainer,
+                              child: const Icon(Icons.bookmark_outline),
+                            ),
+                            title: const Text('Personal notes'),
+                            subtitle: const Text(
+                              'Message and send files to yourself',
+                            ),
+                            onTap: controller.openPersonalNotesAction,
+                          ),
+                          ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor:
                                   theme.colorScheme.tertiaryContainer,
                               foregroundColor:
                                   theme.colorScheme.onTertiaryContainer,

@@ -26,7 +26,7 @@ class P2PFileCard extends StatelessWidget {
       );
     }
     final service = P2PTransferService.of(event.room.client);
-    final isMine = event.senderId == event.room.client.userID;
+    final isMine = p2pSentByThisDevice(event);
 
     return Padding(
       padding: const EdgeInsets.all(12),
